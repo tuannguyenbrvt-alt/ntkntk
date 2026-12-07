@@ -179,6 +179,12 @@ $router->post('/api/media/upload', 'PostApiController@uploadMedia');
 $router->get('/api/courses/lessons', 'QuizApiController@getLessons');
 $router->post('/api/quizzes/create', 'QuizApiController@create');
 
+// AI Support 2-Tier Sync Routes (Phase B)
+$router->get('/api/ai-support/health', 'AiSupportApiController@health');
+$router->get('/api/ai-support/queue', 'AiSupportApiController@queue');
+$router->post('/api/ai-support/resolve', 'AiSupportApiController@resolve');
+$router->post('/api/ai-support/test-tier1', 'AiSupportApiController@testTier1');
+
 // Payment & License Webhook Routes
 $router->post('/api/payment/create-order', 'PaymentApiController@createOrder');
 $router->get('/api/payment/check-order', 'PaymentApiController@checkOrder');

@@ -84,6 +84,20 @@ define('ZALO_ACCESS_TOKEN', 'YOUR_ZALO_ACCESS_TOKEN_HERE');
 define('ZALO_OA_ID', 'YOUR_ZALO_OA_ID_HERE');
 define('ZALO_TEMPLATE_ID', 'YOUR_ZALO_TEMPLATE_ID_HERE');
 
+// Cấu hình CSKH AI Tầng 1 (24/7 trên hosting - điền GEMINI_API_KEY thật trong config/secrets.php)
+if (!defined('AI_SUPPORT_ENABLED')) {
+    define('AI_SUPPORT_ENABLED', true);
+}
+if (!defined('GEMINI_API_KEY')) {
+    define('GEMINI_API_KEY', '');
+}
+if (!defined('GEMINI_MODEL')) {
+    define('GEMINI_MODEL', 'gemini-2.5-flash');
+}
+if (!defined('AI_SUPPORT_ADMIN_ACTIVE_WINDOW')) {
+    define('AI_SUPPORT_ADMIN_ACTIVE_WINDOW', 300);
+}
+
 // Bật hiển thị lỗi CHỈ trong môi trường DEV (Tắt khi lên Production)
 // Để tắt lỗi production: đổi thành: define('APP_ENV', 'production');
 define('APP_ENV', 'production');

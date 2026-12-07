@@ -1,0 +1,105 @@
+{
+  "store": {
+    "brand_name": "Trung Tâm Ngoại Ngữ - Tin Học Nguyễn Minh (NTKNTK)",
+    "owner": "Thầy Nguyễn Minh Tuấn",
+    "store_url": "https://ntkntk.com/post?slug=phan-mem",
+    "hotline_zalo": "0979 875 712",
+    "zalo_link": "https://zalo.me/0979875712",
+    "payment_method": "Thanh toán VietQR tự động (MBBank 8875578100615 - NGUYEN MINH TUAN) tại https://ntkntk.com/post?slug=phan-mem — nhận License Key tự động trong khoảng 3 giây sau khi chuyển khoản đúng nội dung.",
+    "trial_policy": "Tất cả phần mềm đều có bản dùng thử miễn phí 7 ngày trước khi quyết định mua bản quyền vĩnh viễn."
+  },
+  "products": [
+    {
+      "code": "COMBO_EDU",
+      "name": "Combo Phòng Máy LAN 2 Trong 1 (WebTrợGiảng + SpaceTyper)",
+      "price_vnd": 690000,
+      "billing": "Vĩnh viễn (không phí thuê bao tháng)",
+      "trial_url": "https://drive.google.com/file/d/1_PObVdtmjT8d88Nqs9dAOVqwEbanuPp-/view?usp=sharing",
+      "summary": "Trọn bộ Game Luyện Gõ 10 Ngón SpaceTyper LAN + WebTrợGiảng & Thi Trắc Nghiệm mạng LAN không cần Internet."
+    },
+    {
+      "code": "SP01",
+      "name": "Web Trợ Giảng & Thi Trắc Nghiệm LAN",
+      "price_vnd": 490000,
+      "billing": "Vĩnh viễn",
+      "trial_url": "https://drive.google.com/file/d/1np5GPg7BiQpQfy42NsXDi-ZI0dbncsf-/view?usp=sharing",
+      "summary": "Hệ thống bài giảng video & thi trắc nghiệm nội bộ qua mạng LAN không cần Internet, nạp đề từ file Word trong 5 giây, tự chấm điểm xuất Excel."
+    },
+    {
+      "code": "SP02",
+      "name": "Game Luyện Gõ Bàn Phím LAN (SpaceTyper LAN)",
+      "price_vnd": 390000,
+      "billing": "Vĩnh viễn",
+      "trial_url": "https://drive.google.com/file/d/1HvaA3OmcoI-TWW-nWP-nQ0JYUsSJTdEQ/view?usp=sharing",
+      "summary": "Phần mềm thi đấu luyện gõ 10 ngón trong phòng máy LAN có bảng xếp hạng trực tiếp, chống rớt điểm khi F5."
+    },
+    {
+      "code": "SP03",
+      "name": "SmartWarehouse Mini - Quản Lý Kho & Công Nợ LAN",
+      "price_vnd": 990000,
+      "billing": "Mua đứt 1 lần (không phí duy trì hàng tháng)",
+      "trial_url": "https://drive.google.com/file/d/1_JNCrwv4BQH8ayIvRTg-fJ0C0my1TfeX/view?usp=sharing",
+      "summary": "Quản lý nhập - xuất - tồn kho, thu chi, công nợ, phân quyền Admin/Quản lý/Nhân viên chạy LAN nội bộ."
+    },
+    {
+      "code": "SP04",
+      "name": "Trợ Lý Soạn Giảng AI (Bản Tiêu Chuẩn)",
+      "price_vnd": 590000,
+      "billing": "Vĩnh viễn",
+      "trial_url": "https://drive.google.com/file/d/1lhrOruTe0Btcbn_SApsXbjS8KDMnTP-f/view?usp=sharing",
+      "summary": "Bản .EXE độc lập chạy trên Windows (không cần cài Python), tự tạo Slide PowerPoint có ảnh AI + Giáo án Word chuẩn 5512/2345 + Trò chơi tương tác."
+    },
+    {
+      "code": "SP04_PRO",
+      "name": "Trợ Lý Soạn Giảng AI PRO 2.0",
+      "price_vnd": 890000,
+      "billing": "Vĩnh viễn",
+      "trial_url": "https://drive.google.com/file/d/1lhrOruTe0Btcbn_SApsXbjS8KDMnTP-f/view?usp=sharing",
+      "summary": "Trọn bộ tính năng Soạn Giảng AI + phân hệ Ma trận đề, Bản đặc tả chi tiết, Ra đề thi trắc nghiệm & tự luận đa mã đề kèm đáp án chuẩn Bộ GD&ĐT."
+    },
+    {
+      "code": "UP_SP04_PRO",
+      "name": "Gói Nâng Cấp SP04 Tiêu Chuẩn lên PRO 2.0",
+      "price_vnd": 350000,
+      "billing": "1 lần",
+      "trial_url": "https://ntkntk.com/post?slug=phan-mem",
+      "summary": "Dành cho thầy cô đã mua SP04 Bản Tiêu Chuẩn muốn mở khóa phân hệ Ra đề thi, Ma trận đề và Bản đặc tả."
+    },
+    {
+      "code": "SP04_GROUP5",
+      "name": "Trợ Lý Soạn Giảng AI PRO 2.0 (Gói Tổ Chuyên Môn - 5 Máy)",
+      "price_vnd": 2490000,
+      "billing": "Vĩnh viễn cho 5 máy",
+      "trial_url": "https://ntkntk.com/post?slug=phan-mem",
+      "summary": "Gói bản quyền 5 máy cho tổ bộ môn, tiết kiệm gần 2.000.000đ so với mua lẻ."
+    },
+    {
+      "code": "SP04_GROUP10",
+      "name": "Trợ Lý Soạn Giảng AI PRO 2.0 (Gói Nhà Trường / Khối - 10 Máy)",
+      "price_vnd": 4490000,
+      "billing": "Vĩnh viễn cho 10 máy",
+      "trial_url": "https://ntkntk.com/post?slug=phan-mem",
+      "summary": "Gói bản quyền 10 máy cho nhà trường hoặc khối chuyên môn, tiết kiệm gần 4.500.000đ."
+    }
+  ],
+  "faqs": [
+    {
+      "q": "Cách tải dùng thử và cài đặt?",
+      "a": "Mỗi phần mềm đều có bản dùng thử 7 ngày. Với SP04 bản mới đã đóng gói file .EXE độc lập không cần cài Python. Với SP01/SP02/SP03 chạy file KHOI_DONG.bat theo hướng dẫn đính kèm trong file ZIP."
+    },
+    {
+      "q": "Cách kích hoạt bản quyền sau khi thanh toán?",
+      "a": "Chọn sản phẩm tại https://ntkntk.com/post?slug=phan-mem, nhập Machine ID (lấy từ nút Kích hoạt hoặc file KICH_HOAT_BAN_QUYEN.bat) và quét mã VietQR. Hệ thống cấp License Key tự động sau ~3 giây."
+    },
+    {
+      "q": "Phần mềm có đóng phí hàng tháng không?",
+      "a": "Không. Tất cả phần mềm đều bán bản quyền vĩnh viễn một lần, không thu phí duy trì hàng tháng."
+    }
+  ],
+  "escalation_rules": [
+    "Khách báo lỗi kỹ thuật khi chạy thực tế (crash, lỗi Windows, không mở được file .EXE, lỗi mạng LAN, lỗi Python/port).",
+    "Khách đã chuyển khoản VietQR nhưng chưa nhận được License Key hoặc sai Machine ID cần hỗ trợ cấp lại.",
+    "Khách hỏi chỉnh sửa tính năng riêng theo yêu cầu trường/cửa hàng, xuất hóa đơn đỏ/hợp đồng trường học, hoặc báo giá số lượng lớn (>10 máy).",
+    "Khách phàn nàn, khiếu nại, yêu cầu hoàn tiền hoặc các câu hỏi chuyên sâu không chắc chắn trong kho tri thức."
+  ]
+}

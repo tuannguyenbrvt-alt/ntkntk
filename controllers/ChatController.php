@@ -3,6 +3,7 @@ require_once ROOT_PATH . '/helpers/UploadHelper.php';
 require_once ROOT_PATH . '/helpers/GoogleDriveHelper.php';
 require_once ROOT_PATH . '/helpers/MailHelper.php';
 require_once ROOT_PATH . '/helpers/ZaloHelper.php';
+require_once ROOT_PATH . '/helpers/AiSupportHelper.php';
 
 class ChatController extends Controller {
 
@@ -335,6 +336,23 @@ class ChatController extends Controller {
             error_log("Error sending chat notification (Student -> Admin): " . $e->getMessage());
         }
 
+        // Tầng 1 CSKH AI 24/7 (tự trả lời câu đơn giản & đẩy ca khó vào ai_escalation_queue)
+        $aiResult = ['ai_replied' => false, 'ai_escalated' => false];
+        if (!empty($message_text)) {
+            try {
+                if (!isset($threadInfo) || !$threadInfo) {
+                    $stmtThreadAi = $db->prepare("SELECT * FROM chat_threads WHERE id = ?");
+                    $stmtThreadAi->execute([$thread_id]);
+                    $threadInfo = $stmtThreadAi->fetch();
+                }
+                if ($threadInfo) {
+                    $aiResult = AiSupportHelper::handleGuestChatMessage($db, (int)$thread_id, $threadInfo, (string)$sender_name, (string)$message_text);
+                }
+            } catch (Throwable $aiEx) {
+                error_log("AI Support Tier-1 Error: " . $aiEx->getMessage());
+            }
+        }
+
         // Đảm bảo không có ký tự lạ hoặc cảnh báo PHP làm hỏng chuỗi JSON trả về
         if (ob_get_length()) {
             ob_clean();
@@ -342,6 +360,8 @@ class ChatController extends Controller {
         header('Content-Type: application/json');
         echo json_encode([
             'ok' => true,
+            'ai_replied' => !empty($aiResult['ai_replied']),
+            'ai_escalated' => !empty($aiResult['ai_escalated']),
             'message' => [
                 'thread_id' => $thread_id,
                 'sender_id' => $sender_id,
