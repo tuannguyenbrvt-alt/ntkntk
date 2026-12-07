@@ -103,7 +103,7 @@ class AiSupportApiController extends Controller {
                     $stmtO = $db->prepare("
                         SELECT order_code, product_code, amount, status, created_at
                         FROM software_orders
-                        WHERE customer_phone = ?
+                        WHERE buyer_contact = ?
                         ORDER BY id DESC
                         LIMIT 5
                     ");
@@ -243,6 +243,153 @@ class AiSupportApiController extends Controller {
             'ok' => true,
             'count' => count($courses),
             'courses' => $courses
+        ], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function opsSummary() {
+        header('Content-Type: application/json; charset=utf-8');
+        if (!$this->authenticate()) {
+            return;
+        }
+
+        $days = max(1, min(90, (int)($_GET['days'] ?? 7)));
+        $db = Database::getInstance()->getConnection();
+        AiSupportHelper::ensureSchema($db);
+
+        $softwareOrders = [
+            'total_orders' => 0,
+            'paid_orders' => 0,
+            'pending_orders' => 0,
+            'total_revenue_vnd' => 0,
+            'recent_paid_orders' => 0,
+            'recent_revenue_vnd' => 0,
+            'top_products' => []
+        ];
+        try {
+            $rowSw = $db->query("
+                SELECT
+                    COUNT(*) as total_orders,
+                    SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) as paid_orders,
+                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
+                    COALESCE(SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END), 0) as total_revenue
+                FROM software_orders
+            ")->fetch(PDO::FETCH_ASSOC);
+            if ($rowSw) {
+                $softwareOrders['total_orders'] = (int)$rowSw['total_orders'];
+                $softwareOrders['paid_orders'] = (int)$rowSw['paid_orders'];
+                $softwareOrders['pending_orders'] = (int)$rowSw['pending_orders'];
+                $softwareOrders['total_revenue_vnd'] = (int)$rowSw['total_revenue'];
+            }
+            $stmtSwRecent = $db->prepare("
+                SELECT
+                    COUNT(*) as recent_paid,
+                    COALESCE(SUM(amount), 0) as recent_rev
+                FROM software_orders
+                WHERE status = 'paid' AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+            ");
+            $stmtSwRecent->execute([$days]);
+            $rowSwRec = $stmtSwRecent->fetch(PDO::FETCH_ASSOC);
+            if ($rowSwRec) {
+                $softwareOrders['recent_paid_orders'] = (int)$rowSwRec['recent_paid'];
+                $softwareOrders['recent_revenue_vnd'] = (int)$rowSwRec['recent_rev'];
+            }
+            $topSw = $db->query("
+                SELECT product_code, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as rev
+                FROM software_orders
+                WHERE status = 'paid'
+                GROUP BY product_code
+                ORDER BY rev DESC
+                LIMIT 5
+            ")->fetchAll(PDO::FETCH_ASSOC);
+            $softwareOrders['top_products'] = $topSw ?: [];
+        } catch (Throwable $e) {
+            $softwareOrders['note'] = 'software_orders chưa sẵn sàng';
+        }
+
+        $enrollments = [
+            'active_total' => 0,
+            'pending_total' => 0,
+            'total_revenue_vnd' => 0,
+            'recent_active' => 0,
+            'recent_revenue_vnd' => 0
+        ];
+        try {
+            $rowEn = $db->query("
+                SELECT
+                    SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_total,
+                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_total,
+                    COALESCE(SUM(CASE WHEN status = 'active' THEN price_paid ELSE 0 END), 0) as total_rev
+                FROM enrollments
+            ")->fetch(PDO::FETCH_ASSOC);
+            if ($rowEn) {
+                $enrollments['active_total'] = (int)$rowEn['active_total'];
+                $enrollments['pending_total'] = (int)$rowEn['pending_total'];
+                $enrollments['total_revenue_vnd'] = (int)$rowEn['total_rev'];
+            }
+            $stmtEnRec = $db->prepare("
+                SELECT
+                    COUNT(*) as recent_active,
+                    COALESCE(SUM(price_paid), 0) as recent_rev
+                FROM enrollments
+                WHERE status = 'active' AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+            ");
+            $stmtEnRec->execute([$days]);
+            $rowEnRec = $stmtEnRec->fetch(PDO::FETCH_ASSOC);
+            if ($rowEnRec) {
+                $enrollments['recent_active'] = (int)$rowEnRec['recent_active'];
+                $enrollments['recent_revenue_vnd'] = (int)$rowEnRec['recent_rev'];
+            }
+        } catch (Throwable $e) {
+            $enrollments['note'] = 'enrollments chưa sẵn sàng';
+        }
+
+        $consultations = ['total' => 0, 'recent' => 0];
+        try {
+            $consultations['total'] = (int)$db->query("SELECT COUNT(*) FROM consultation_requests")->fetchColumn();
+            $stmtC = $db->prepare("SELECT COUNT(*) FROM consultation_requests WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)");
+            $stmtC->execute([$days]);
+            $consultations['recent'] = (int)$stmtC->fetchColumn();
+        } catch (Throwable $e) {
+            // Optional table
+        }
+
+        $aiSupport = [
+            'pending_escalations' => 0,
+            'resolved_escalations' => 0,
+            'top_categories' => []
+        ];
+        try {
+            $aiSupport['pending_escalations'] = (int)$db->query("SELECT COUNT(*) FROM ai_escalation_queue WHERE status = 'pending'")->fetchColumn();
+            $aiSupport['resolved_escalations'] = (int)$db->query("SELECT COUNT(*) FROM ai_escalation_queue WHERE status = 'resolved'")->fetchColumn();
+            $cats = $db->query("
+                SELECT category, product_code, COUNT(*) as cnt
+                FROM ai_escalation_queue
+                GROUP BY category, product_code
+                ORDER BY cnt DESC
+                LIMIT 5
+            ")->fetchAll(PDO::FETCH_ASSOC);
+            $aiSupport['top_categories'] = $cats ?: [];
+        } catch (Throwable $e) {
+            // Optional
+        }
+
+        $content = ['published_posts' => 0, 'published_courses' => 0];
+        try {
+            $content['published_posts'] = (int)$db->query("SELECT COUNT(*) FROM posts WHERE status = 'published'")->fetchColumn();
+        } catch (Throwable $e) {}
+        try {
+            $content['published_courses'] = (int)$db->query("SELECT COUNT(*) FROM courses WHERE status = 'published'")->fetchColumn();
+        } catch (Throwable $e) {}
+
+        echo json_encode([
+            'ok' => true,
+            'days' => $days,
+            'server_time' => date('Y-m-d H:i:s'),
+            'software_orders' => $softwareOrders,
+            'enrollments' => $enrollments,
+            'consultations' => $consultations,
+            'ai_support' => $aiSupport,
+            'content' => $content
         ], JSON_UNESCAPED_UNICODE);
     }
 }

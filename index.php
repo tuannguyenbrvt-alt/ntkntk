@@ -185,6 +185,7 @@ $router->get('/api/ai-support/queue', 'AiSupportApiController@queue');
 $router->post('/api/ai-support/resolve', 'AiSupportApiController@resolve');
 $router->post('/api/ai-support/test-tier1', 'AiSupportApiController@testTier1');
 $router->get('/api/courses/catalog', 'AiSupportApiController@courseCatalog');
+$router->get('/api/ops/summary', 'AiSupportApiController@opsSummary');
 
 // Payment & License Webhook Routes
 $router->post('/api/payment/create-order', 'PaymentApiController@createOrder');
