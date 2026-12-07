@@ -62,18 +62,22 @@ class AiSupportHelper {
         }
 
         $aiUserId = self::getOrCreateAiUserId($db);
+        $threadStudentId = (int)($threadInfo['student_id'] ?? 0);
         $activeWindow = defined('AI_SUPPORT_ADMIN_ACTIVE_WINDOW') ? (int)AI_SUPPORT_ADMIN_ACTIVE_WINDOW : 300;
         $stmtRecent = $db->prepare("
-            SELECT id, created_at
-            FROM chat_messages
-            WHERE thread_id = ?
-              AND sender_id IS NOT NULL
-              AND sender_id != ?
-              AND is_recalled = 0
-            ORDER BY id DESC
+            SELECT m.id, m.created_at
+            FROM chat_messages m
+            JOIN users u ON u.id = m.sender_id
+            WHERE m.thread_id = ?
+              AND m.sender_id IS NOT NULL
+              AND m.sender_id != ?
+              AND m.sender_id != ?
+              AND u.role IN ('admin', 'super_admin', 'teacher')
+              AND m.is_recalled = 0
+            ORDER BY m.id DESC
             LIMIT 1
         ");
-        $stmtRecent->execute([(int)$threadId, $aiUserId]);
+        $stmtRecent->execute([(int)$threadId, $aiUserId, $threadStudentId]);
         $lastHuman = $stmtRecent->fetch(PDO::FETCH_ASSOC);
         if ($lastHuman && !empty($lastHuman['created_at'])) {
             $elapsed = time() - strtotime($lastHuman['created_at']);
@@ -92,7 +96,19 @@ class AiSupportHelper {
         if (!self::shouldAutoReply($db, (int)$threadId, $threadInfo)) {
             return ['ai_replied' => false, 'ai_escalated' => false];
         }
-        $customerPhone = (string)($threadInfo['guest_phone'] ?? '');
+        $customerPhone = trim((string)($threadInfo['guest_phone'] ?? ''));
+        if ($customerPhone === '' && !empty($threadInfo['student_id'])) {
+            try {
+                $stmtP = $db->prepare("SELECT phone FROM users WHERE id = ? LIMIT 1");
+                $stmtP->execute([(int)$threadInfo['student_id']]);
+                $pRow = $stmtP->fetch(PDO::FETCH_ASSOC);
+                if ($pRow && !empty($pRow['phone'])) {
+                    $customerPhone = trim((string)$pRow['phone']);
+                }
+            } catch (Throwable $e) {
+                // Ignore optional phone lookup errors
+            }
+        }
         return self::analyzeAndReply($db, (int)$threadId, (string)$senderName, $customerPhone, $cleanText, true);
     }
 
