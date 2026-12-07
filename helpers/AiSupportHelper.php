@@ -57,7 +57,7 @@ class AiSupportHelper {
             return false;
         }
         $type = $threadInfo['type'] ?? '';
-        if ($type !== 'guest_admin' && !($type === 'student_teacher' && empty($threadInfo['course_id']))) {
+        if ($type !== 'guest_admin' && $type !== 'student_teacher') {
             return false;
         }
 
@@ -109,19 +109,22 @@ class AiSupportHelper {
                 // Ignore optional phone lookup errors
             }
         }
-        return self::analyzeAndReply($db, (int)$threadId, (string)$senderName, $customerPhone, $cleanText, true);
+        $courseId = (int)($threadInfo['course_id'] ?? 0);
+        return self::analyzeAndReply($db, (int)$threadId, (string)$senderName, $customerPhone, $cleanText, true, $courseId);
     }
 
-    public static function analyzeAndReply(PDO $db, $threadId, $customerName, $customerPhone, $messageText, $saveToDb = true) {
+    public static function analyzeAndReply(PDO $db, $threadId, $customerName, $customerPhone, $messageText, $saveToDb = true, $courseId = 0) {
         self::ensureSchema($db);
         $kb = self::loadKnowledgeBase();
         $history = ($threadId > 0) ? self::getRecentMessages($db, (int)$threadId, 6) : [];
+        $coursesCatalog = self::getPublishedCoursesSummary($db, 30);
+        $courseLessonCtx = ($courseId > 0) ? self::getCourseLessonContext($db, (int)$courseId, $messageText) : null;
 
-        $analysis = self::callGeminiClassifier($kb, $history, $customerName, $messageText);
+        $analysis = self::callGeminiClassifier($kb, $coursesCatalog, $courseLessonCtx, $history, $customerName, $messageText);
         $usedFallback = false;
         if (!$analysis) {
             $usedFallback = true;
-            $analysis = self::fallbackAnalyze($kb, $messageText);
+            $analysis = self::fallbackAnalyze($kb, $coursesCatalog, $courseLessonCtx, $messageText, (int)$courseId);
         }
 
         $replyText = trim((string)($analysis['reply'] ?? ''));
@@ -206,7 +209,193 @@ class AiSupportHelper {
         return array_reverse($rows ?: []);
     }
 
-    private static function callGeminiClassifier(array $kb, array $history, $customerName, $messageText) {
+    public static function getPublishedCoursesSummary(PDO $db, $limit = 30) {
+        $limit = max(1, min(60, (int)$limit));
+        $courses = [];
+        try {
+            $stmt = $db->query("
+                SELECT c.id, c.title, c.slug, c.description, c.price, c.original_price, c.is_pinned,
+                       (
+                           SELECT COUNT(*)
+                           FROM course_lessons cl
+                           JOIN course_chapters cc ON cl.chapter_id = cc.id
+                           JOIN course_parts cp ON cc.part_id = cp.id
+                           WHERE cp.course_id = c.id
+                       ) as total_lessons
+                FROM courses c
+                WHERE c.status = 'published'
+                ORDER BY c.is_pinned DESC, c.price DESC, c.id DESC
+                LIMIT {$limit}
+            ");
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            foreach ($rows as $r) {
+                $title = (string)($r['title'] ?? '');
+                $slug = (string)($r['slug'] ?? '');
+                $price = (float)($r['price'] ?? 0);
+                $isPinned = !empty($r['is_pinned']);
+                $lower = function_exists('mb_strtolower') ? mb_strtolower($title . ' ' . $slug, 'UTF-8') : strtolower($title . ' ' . $slug);
+                $isOffline = (strpos($lower, 'offline') !== false);
+                $isOnlinePaid = (!$isOffline && $price > 0);
+                $matchesOnlineSkill = false;
+                foreach (['mos', 'word', 'excel', 'powerpoint', 'python', 'ai', 'cntt', 'tin-hoc', 'tin học', 'lap-trinh', 'lập trình'] as $kw) {
+                    if (strpos($lower, $kw) !== false) {
+                        $matchesOnlineSkill = true;
+                        break;
+                    }
+                }
+                $isPriorityPromo = $isPinned || ($isOnlinePaid && $matchesOnlineSkill);
+                $plainDesc = trim(preg_replace('/\s+/', ' ', strip_tags((string)($r['description'] ?? ''))));
+                if (function_exists('mb_substr')) {
+                    $plainDesc = mb_substr($plainDesc, 0, 220, 'UTF-8');
+                } else {
+                    $plainDesc = substr($plainDesc, 0, 220);
+                }
+
+                $courses[] = [
+                    'id' => (int)$r['id'],
+                    'title' => $title,
+                    'slug' => $slug,
+                    'price' => (int)$price,
+                    'original_price' => $r['original_price'] !== null ? (int)$r['original_price'] : null,
+                    'is_pinned' => $isPinned,
+                    'total_lessons' => (int)($r['total_lessons'] ?? 0),
+                    'description_excerpt' => $plainDesc,
+                    'url' => (defined('APP_URL') ? rtrim(APP_URL, '/') : 'https://ntkntk.com') . '/course?slug=' . $slug,
+                    'is_offline' => $isOffline,
+                    'is_online_paid' => $isOnlinePaid,
+                    'is_priority_promo' => $isPriorityPromo
+                ];
+            }
+            usort($courses, function ($a, $b) {
+                if ($a['is_pinned'] !== $b['is_pinned']) {
+                    return $a['is_pinned'] ? -1 : 1;
+                }
+                if ($a['is_priority_promo'] !== $b['is_priority_promo']) {
+                    return $a['is_priority_promo'] ? -1 : 1;
+                }
+                if ($a['price'] !== $b['price']) {
+                    return $b['price'] <=> $a['price'];
+                }
+                return $b['id'] <=> $a['id'];
+            });
+        } catch (Throwable $e) {
+            error_log('AiSupportHelper getPublishedCoursesSummary error: ' . $e->getMessage());
+        }
+        return $courses;
+    }
+
+    public static function getCourseLessonContext(PDO $db, $courseId, $questionText = '') {
+        $courseId = (int)$courseId;
+        if ($courseId <= 0) {
+            return null;
+        }
+        try {
+            $stmtC = $db->prepare("SELECT id, title, slug, description, price FROM courses WHERE id = ? LIMIT 1");
+            $stmtC->execute([$courseId]);
+            $course = $stmtC->fetch(PDO::FETCH_ASSOC);
+            if (!$course) {
+                return null;
+            }
+
+            $stmtSyllabus = $db->prepare("
+                SELECT cp.title as part_title, cc.title as chapter_title, cl.id as lesson_id, cl.title as lesson_title
+                FROM course_parts cp
+                JOIN course_chapters cc ON cc.part_id = cp.id
+                JOIN course_lessons cl ON cl.chapter_id = cc.id
+                WHERE cp.course_id = ?
+                ORDER BY cp.sort_order ASC, cp.id ASC, cc.sort_order ASC, cc.id ASC, cl.sort_order ASC, cl.id ASC
+            ");
+            $stmtSyllabus->execute([$courseId]);
+            $lessons = $stmtSyllabus->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $lessonIds = array_map(function ($row) { return (int)$row['lesson_id']; }, $lessons);
+            $itemsByLesson = [];
+            if (!empty($lessonIds)) {
+                $placeholders = implode(',', array_fill(0, count($lessonIds), '?'));
+                $stmtItems = $db->prepare("
+                    SELECT lesson_id, type, content
+                    FROM lesson_items
+                    WHERE lesson_id IN ({$placeholders}) AND type IN ('text', 'quiz')
+                    ORDER BY sort_order ASC, id ASC
+                ");
+                $stmtItems->execute($lessonIds);
+                while ($it = $stmtItems->fetch(PDO::FETCH_ASSOC)) {
+                    $lid = (int)$it['lesson_id'];
+                    if ($it['type'] === 'text') {
+                        $plain = trim(preg_replace('/\s+/', ' ', strip_tags((string)$it['content'])));
+                        if ($plain !== '') {
+                            $itemsByLesson[$lid][] = $plain;
+                        }
+                    }
+                }
+            }
+
+            $lowerQ = function_exists('mb_strtolower') ? mb_strtolower($questionText, 'UTF-8') : strtolower($questionText);
+            $tokens = array_filter(preg_split('/[\s,\.\?\!\:\;\(\)]+/', $lowerQ), function ($t) {
+                $len = function_exists('mb_strlen') ? mb_strlen($t, 'UTF-8') : strlen($t);
+                return $len >= 2;
+            });
+
+            $scoredLessons = [];
+            $syllabusLines = [];
+            foreach ($lessons as $idx => $l) {
+                $lid = (int)$l['lesson_id'];
+                $syllabusLines[] = ($idx + 1) . ". [{$l['part_title']} > {$l['chapter_title']}] {$l['lesson_title']}";
+                $textJoined = isset($itemsByLesson[$lid]) ? implode("\n", $itemsByLesson[$lid]) : '';
+                $haystack = function_exists('mb_strtolower') ? mb_strtolower($l['lesson_title'] . ' ' . $textJoined, 'UTF-8') : strtolower($l['lesson_title'] . ' ' . $textJoined);
+                $score = 0;
+                foreach ($tokens as $tok) {
+                    if (strpos($haystack, $tok) !== false) {
+                        $score += 1;
+                    }
+                }
+                if ($textJoined !== '') {
+                    $scoredLessons[] = [
+                        'lesson_title' => $l['lesson_title'],
+                        'score' => $score,
+                        'order' => $idx,
+                        'text' => $textJoined
+                    ];
+                }
+            }
+
+            usort($scoredLessons, function ($a, $b) {
+                if ($a['score'] !== $b['score']) {
+                    return $b['score'] <=> $a['score'];
+                }
+                return $a['order'] <=> $b['order'];
+            });
+
+            $excerpts = [];
+            $totalChars = 0;
+            foreach (array_slice($scoredLessons, 0, 5) as $sl) {
+                $chunk = function_exists('mb_substr') ? mb_substr($sl['text'], 0, 850, 'UTF-8') : substr($sl['text'], 0, 850);
+                if ($totalChars + strlen($chunk) > 3800) {
+                    break;
+                }
+                $excerpts[] = ['lesson' => $sl['lesson_title'], 'content' => $chunk];
+                $totalChars += strlen($chunk);
+            }
+
+            $descPlain = trim(preg_replace('/\s+/', ' ', strip_tags((string)($course['description'] ?? ''))));
+            return [
+                'course_id' => (int)$course['id'],
+                'title' => (string)$course['title'],
+                'slug' => (string)$course['slug'],
+                'price' => (int)$course['price'],
+                'url' => (defined('APP_URL') ? rtrim(APP_URL, '/') : 'https://ntkntk.com') . '/course?slug=' . $course['slug'],
+                'description' => function_exists('mb_substr') ? mb_substr($descPlain, 0, 500, 'UTF-8') : substr($descPlain, 0, 500),
+                'total_lessons' => count($lessons),
+                'syllabus' => array_slice($syllabusLines, 0, 35),
+                'relevant_lesson_excerpts' => $excerpts
+            ];
+        } catch (Throwable $e) {
+            error_log('AiSupportHelper getCourseLessonContext error: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    private static function callGeminiClassifier(array $kb, array $coursesCatalog, $courseLessonCtx, array $history, $customerName, $messageText) {
         $apiKey = defined('GEMINI_API_KEY') ? trim((string)GEMINI_API_KEY) : '';
         if ($apiKey === '') {
             $envKey = getenv('GEMINI_API_KEY');
@@ -217,22 +406,56 @@ class AiSupportHelper {
         }
 
         $kbJson = json_encode($kb, JSON_UNESCAPED_UNICODE);
+        $compactCourses = array_map(function ($c) {
+            return [
+                'id' => $c['id'],
+                'title' => $c['title'],
+                'price' => $c['price'],
+                'total_lessons' => $c['total_lessons'],
+                'is_offline' => $c['is_offline'],
+                'url' => $c['url']
+            ];
+        }, array_slice($coursesCatalog, 0, 28));
+        $coursesJson = json_encode($compactCourses, JSON_UNESCAPED_UNICODE);
+
         $historyText = '';
         foreach ($history as $m) {
             $who = !empty($m['sender_name']) ? $m['sender_name'] : 'Khách';
             $historyText .= "- {$who}: " . trim((string)($m['message_text'] ?? '')) . "\n";
         }
 
-        $prompt = "Bạn là Trợ Lý CSKH Tầng 1 trực 24/7 của Trung tâm NTKNTK (Thầy Nguyễn Minh Tuấn).\n"
-            . "Nhiệm vụ:\n"
-            . "1. Dựa vào KHO TRI THỨC JSON bên dưới để trả lời thân thiện, ngắn gọn, chính xác bằng tiếng Việt.\n"
-            . "2. Chỉ trả lời trực tiếp (is_hard_case=false) với các câu hỏi rõ ràng về: giá bán, thông tin sản phẩm, link tải dùng thử 7 ngày, cách thanh toán VietQR nhận key tự động, hướng dẫn cài đặt cơ bản.\n"
-            . "3. Đánh dấu is_hard_case=true nếu khách gặp lỗi kỹ thuật sâu (crash, lỗi mạng LAN, không mở được app, lỗi kích hoạt), đã chuyển khoản chưa thấy key, yêu cầu sửa tính năng riêng, xin báo giá/hóa đơn số lượng lớn, phàn nàn/hoàn tiền, hoặc câu hỏi không có trong Kho tri thức.\n"
-            . "   - Khi is_hard_case=true, trong 'reply' hãy trấn an lịch sự: xác nhận đã ghi nhận thông tin chi tiết và chuyển ngay vào hàng đợi ưu tiên để bộ phận kỹ thuật của Thầy Nguyễn Minh Tuấn kiểm tra và phản hồi sớm nhất (kèm Zalo hỗ trợ gấp 0979 875 712).\n\n"
-            . "KHO TRI THỨC:\n{$kbJson}\n\n"
-            . "LỊCH SỬ GẦN ĐÂY:\n{$historyText}\n"
-            . "TIN NHẮN MỚI TỪ KHÁCH ({$customerName}):\n{$messageText}\n\n"
-            . "Trả về DUY NHẤT JSON hợp lệ gồm các khóa: reply (string), is_hard_case (boolean), category (string: pricing|trial|install|payment_issue|bug|custom_request|complaint|general), product_code (string: SP01|SP02|COMBO_EDU|SP03|SP04|SP04_PRO|SP04_GROUP5|SP04_GROUP10|GENERAL), reason (string ngắn gọn lý do phân loại).";
+        if ($courseLessonCtx) {
+            $courseCtxJson = json_encode($courseLessonCtx, JSON_UNESCAPED_UNICODE);
+            $cid = (int)$courseLessonCtx['course_id'];
+            $prompt = "Bạn là Trợ Lý Gia Sư AI 24/7 của Trung tâm NTKNTK (Thầy Nguyễn Minh Tuấn), đang hỗ trợ học viên trong khóa học #{$cid}: \"{$courseLessonCtx['title']}\".\n"
+                . "Nhiệm vụ:\n"
+                . "1. Dựa vào NỘI DUNG & ĐỀ CƯƠNG KHÓA HỌC bên dưới để giải đáp rõ ràng, dễ hiểu bằng tiếng Việt (is_hard_case=false, category='lesson_qa', product_code='COURSE_{$cid}') cho các câu hỏi về nội dung bài học, khái niệm, công thức, các bước thực hành, cấu trúc bài giảng.\n"
+                . "2. Đánh dấu is_hard_case=true (product_code='COURSE_{$cid}') khi:\n"
+                . "   - Học viên nhờ chấm/sửa bài tập nộp riêng, lỗi file thực hành cá nhân.\n"
+                . "   - Báo lỗi kỹ thuật phòng học (video không phát, thiếu tài liệu đính kèm, lỗi bài kiểm tra, chưa mở được bài học).\n"
+                . "   - Câu hỏi nâng cao nằm ngoài nội dung bài học hiện có mà bạn không chắc chắn.\n"
+                . "   - Khi is_hard_case=true, trong 'reply' hãy trấn an lịch sự: xác nhận đã ghi nhận chi tiết câu hỏi/bài làm và chuyển ngay cho Thầy Nguyễn Minh Tuấn kiểm tra, phản hồi sớm nhất tại đây (cần gấp nhắn Zalo 0979 875 712).\n\n"
+                . "CHI TIẾT KHÓA HỌC & BÀI HỌC:\n{$courseCtxJson}\n\n"
+                . "LỊCH SỬ GẦN ĐÂY:\n{$historyText}\n"
+                . "CÂU HỎI TỪ HỌC VIÊN ({$customerName}):\n{$messageText}\n\n"
+                . "Trả về DUY NHẤT JSON hợp lệ gồm: reply (string), is_hard_case (boolean), category (string: lesson_qa|lesson_hard|bug|course_consult), product_code (string: COURSE_{$cid}), reason (string ngắn gọn).";
+        } else {
+            $prompt = "Bạn là Trợ Lý Tư Vấn & CSKH Tầng 1 trực 24/7 của Trung tâm NTKNTK (Thầy Nguyễn Minh Tuấn).\n"
+                . "Nhiệm vụ:\n"
+                . "1. Dựa vào KHO TRI THỨC PHẦN MỀM và DANH SÁCH KHÓA HỌC LIVE bên dưới để trả lời thân thiện, ngắn gọn, chính xác bằng tiếng Việt.\n"
+                . "2. Chỉ trả lời trực tiếp (is_hard_case=false) với các câu hỏi rõ ràng về:\n"
+                . "   - Phần mềm: giá bán, tính năng, link tải dùng thử 7 ngày, VietQR nhận key 3 giây, cài đặt cơ bản.\n"
+                . "   - Khóa học: học phí, số bài học, giới thiệu khóa phù hợp, link xem chi tiết & đăng ký (/course?slug=...).\n"
+                . "3. Đánh dấu is_hard_case=true nếu:\n"
+                . "   - Khách gặp lỗi kỹ thuật sâu (crash, lỗi mạng LAN, không mở được app, lỗi kích hoạt), đã chuyển khoản chưa thấy key/chưa mở lớp.\n"
+                . "   - Yêu cầu sửa tính năng riêng, xin báo giá/hóa đơn/ưu đãi nhóm/trường học, hỏi lịch khai giảng lớp offline cụ thể, phàn nàn/hoàn tiền, hoặc hỏi sâu nội dung bài học chưa rõ khóa nào.\n"
+                . "   - Khi is_hard_case=true, trong 'reply' hãy trấn an lịch sự: xác nhận đã ghi nhận thông tin chi tiết và chuyển ngay vào hàng đợi ưu tiên để bộ phận kỹ thuật / Thầy Nguyễn Minh Tuấn kiểm tra và phản hồi sớm nhất (kèm Zalo hỗ trợ gấp 0979 875 712).\n\n"
+                . "KHO TRI THỨC PHẦN MỀM:\n{$kbJson}\n\n"
+                . "DANH SÁCH KHÓA HỌC LIVE:\n{$coursesJson}\n\n"
+                . "LỊCH SỬ GẦN ĐÂY:\n{$historyText}\n"
+                . "TIN NHẮN MỚI TỪ KHÁCH ({$customerName}):\n{$messageText}\n\n"
+                . "Trả về DUY NHẤT JSON hợp lệ gồm các khóa: reply (string), is_hard_case (boolean), category (string: pricing|trial|install|course_info|course_consult|payment_issue|bug|custom_request|complaint|general), product_code (string: SP01|SP02|COMBO_EDU|SP03|SP04|SP04_PRO|SP04_GROUP5|SP04_GROUP10|COURSE_<id>|GENERAL), reason (string ngắn gọn lý do phân loại).";
+        }
 
         $primaryModel = defined('GEMINI_MODEL') && GEMINI_MODEL !== '' ? GEMINI_MODEL : 'gemini-2.5-flash';
         $models = array_values(array_unique([$primaryModel, 'gemini-2.0-flash']));
@@ -276,8 +499,17 @@ class AiSupportHelper {
         return null;
     }
 
-    private static function fallbackAnalyze(array $kb, $messageText) {
+    private static function fallbackAnalyze(array $kb, array $coursesCatalog, $courseLessonCtx, $messageText, $courseId = 0) {
         $lower = function_exists('mb_strtolower') ? mb_strtolower($messageText, 'UTF-8') : strtolower($messageText);
+        if ($courseId > 0 && $courseLessonCtx) {
+            return [
+                'reply' => "Dạ em đã ghi nhận câu hỏi của bạn trong khóa học \"{$courseLessonCtx['title']}\" và chuyển ngay tới Thầy Nguyễn Minh Tuấn để giải đáp chi tiết cho bạn ạ (cần gấp vui lòng nhắn Zalo 0979 875 712).",
+                'is_hard_case' => true,
+                'category' => 'lesson_hard',
+                'product_code' => 'COURSE_' . (int)$courseId,
+                'reason' => 'Fallback chuyển câu hỏi bài học về Tầng 2.'
+            ];
+        }
         $productCode = self::detectProductCode($lower);
 
         $hardKeywords = [

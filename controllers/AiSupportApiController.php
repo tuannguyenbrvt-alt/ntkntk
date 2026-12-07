@@ -205,13 +205,44 @@ class AiSupportApiController extends Controller {
         $customerName = trim((string)($input['customer_name'] ?? 'Khách Test'));
         $customerPhone = trim((string)($input['customer_phone'] ?? '0900000000'));
         $saveToDb = !empty($input['save_to_db']);
+        $courseId = (int)($input['course_id'] ?? 0);
 
         $db = Database::getInstance()->getConnection();
-        $res = AiSupportHelper::analyzeAndReply($db, 0, $customerName, $customerPhone, $message, $saveToDb);
+        $res = AiSupportHelper::analyzeAndReply($db, 0, $customerName, $customerPhone, $message, $saveToDb, $courseId);
 
         echo json_encode([
             'ok' => true,
             'result' => $res
+        ], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function courseCatalog() {
+        header('Content-Type: application/json; charset=utf-8');
+        if (!$this->authenticate()) {
+            return;
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $courseId = (int)($_GET['course_id'] ?? 0);
+        $includeLessons = !empty($_GET['include_lessons']);
+        if ($courseId > 0 && $includeLessons) {
+            $question = trim((string)($_GET['question'] ?? ''));
+            $detail = AiSupportHelper::getCourseLessonContext($db, $courseId, $question);
+            if (!$detail) {
+                http_response_code(404);
+                echo json_encode(['ok' => false, 'error' => 'Không tìm thấy khóa học #' . $courseId], JSON_UNESCAPED_UNICODE);
+                return;
+            }
+            echo json_encode(['ok' => true, 'course' => $detail], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+
+        $limit = max(1, min(60, (int)($_GET['limit'] ?? 40)));
+        $courses = AiSupportHelper::getPublishedCoursesSummary($db, $limit);
+        echo json_encode([
+            'ok' => true,
+            'count' => count($courses),
+            'courses' => $courses
         ], JSON_UNESCAPED_UNICODE);
     }
 }
