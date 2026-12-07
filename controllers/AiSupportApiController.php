@@ -29,6 +29,17 @@ class AiSupportApiController extends Controller {
         return true;
     }
 
+    private function ensureSoftwareOrderTestFlag($db) {
+        try {
+            $col = $db->query("SHOW COLUMNS FROM software_orders LIKE 'is_test'")->fetch(PDO::FETCH_ASSOC);
+            if (!$col) {
+                $db->exec("ALTER TABLE software_orders ADD COLUMN is_test TINYINT(1) NOT NULL DEFAULT 0");
+            }
+        } catch (Throwable $e) {
+            // Table might not exist yet
+        }
+    }
+
     public function health() {
         header('Content-Type: application/json; charset=utf-8');
         if (!$this->authenticate()) {
@@ -255,6 +266,7 @@ class AiSupportApiController extends Controller {
         $days = max(1, min(90, (int)($_GET['days'] ?? 7)));
         $db = Database::getInstance()->getConnection();
         AiSupportHelper::ensureSchema($db);
+        $this->ensureSoftwareOrderTestFlag($db);
 
         $softwareOrders = [
             'total_orders' => 0,
@@ -263,6 +275,9 @@ class AiSupportApiController extends Controller {
             'total_revenue_vnd' => 0,
             'recent_paid_orders' => 0,
             'recent_revenue_vnd' => 0,
+            'current_month_paid_orders' => 0,
+            'current_month_revenue_vnd' => 0,
+            'test_orders_excluded' => 0,
             'top_products' => []
         ];
         try {
@@ -273,6 +288,7 @@ class AiSupportApiController extends Controller {
                     SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
                     COALESCE(SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END), 0) as total_revenue
                 FROM software_orders
+                WHERE COALESCE(is_test, 0) = 0
             ")->fetch(PDO::FETCH_ASSOC);
             if ($rowSw) {
                 $softwareOrders['total_orders'] = (int)$rowSw['total_orders'];
@@ -280,12 +296,17 @@ class AiSupportApiController extends Controller {
                 $softwareOrders['pending_orders'] = (int)$rowSw['pending_orders'];
                 $softwareOrders['total_revenue_vnd'] = (int)$rowSw['total_revenue'];
             }
+            $softwareOrders['test_orders_excluded'] = (int)$db->query("
+                SELECT COUNT(*) FROM software_orders WHERE COALESCE(is_test, 0) = 1
+            ")->fetchColumn();
             $stmtSwRecent = $db->prepare("
                 SELECT
                     COUNT(*) as recent_paid,
                     COALESCE(SUM(amount), 0) as recent_rev
                 FROM software_orders
-                WHERE status = 'paid' AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+                WHERE COALESCE(is_test, 0) = 0
+                  AND status = 'paid'
+                  AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
             ");
             $stmtSwRecent->execute([$days]);
             $rowSwRec = $stmtSwRecent->fetch(PDO::FETCH_ASSOC);
@@ -293,10 +314,24 @@ class AiSupportApiController extends Controller {
                 $softwareOrders['recent_paid_orders'] = (int)$rowSwRec['recent_paid'];
                 $softwareOrders['recent_revenue_vnd'] = (int)$rowSwRec['recent_rev'];
             }
+            $rowSwMonth = $db->query("
+                SELECT
+                    COUNT(*) as cm_paid,
+                    COALESCE(SUM(amount), 0) as cm_rev
+                FROM software_orders
+                WHERE COALESCE(is_test, 0) = 0
+                  AND status = 'paid'
+                  AND YEAR(created_at) = YEAR(NOW())
+                  AND MONTH(created_at) = MONTH(NOW())
+            ")->fetch(PDO::FETCH_ASSOC);
+            if ($rowSwMonth) {
+                $softwareOrders['current_month_paid_orders'] = (int)$rowSwMonth['cm_paid'];
+                $softwareOrders['current_month_revenue_vnd'] = (int)$rowSwMonth['cm_rev'];
+            }
             $topSw = $db->query("
                 SELECT product_code, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as rev
                 FROM software_orders
-                WHERE status = 'paid'
+                WHERE COALESCE(is_test, 0) = 0 AND status = 'paid'
                 GROUP BY product_code
                 ORDER BY rev DESC
                 LIMIT 5
@@ -311,7 +346,9 @@ class AiSupportApiController extends Controller {
             'pending_total' => 0,
             'total_revenue_vnd' => 0,
             'recent_active' => 0,
-            'recent_revenue_vnd' => 0
+            'recent_revenue_vnd' => 0,
+            'current_month_active' => 0,
+            'current_month_revenue_vnd' => 0
         ];
         try {
             $rowEn = $db->query("
@@ -338,6 +375,19 @@ class AiSupportApiController extends Controller {
             if ($rowEnRec) {
                 $enrollments['recent_active'] = (int)$rowEnRec['recent_active'];
                 $enrollments['recent_revenue_vnd'] = (int)$rowEnRec['recent_rev'];
+            }
+            $rowEnMonth = $db->query("
+                SELECT
+                    COUNT(*) as cm_active,
+                    COALESCE(SUM(price_paid), 0) as cm_rev
+                FROM enrollments
+                WHERE status = 'active'
+                  AND YEAR(created_at) = YEAR(NOW())
+                  AND MONTH(created_at) = MONTH(NOW())
+            ")->fetch(PDO::FETCH_ASSOC);
+            if ($rowEnMonth) {
+                $enrollments['current_month_active'] = (int)$rowEnMonth['cm_active'];
+                $enrollments['current_month_revenue_vnd'] = (int)$rowEnMonth['cm_rev'];
             }
         } catch (Throwable $e) {
             $enrollments['note'] = 'enrollments chưa sẵn sàng';
@@ -391,5 +441,78 @@ class AiSupportApiController extends Controller {
             'ai_support' => $aiSupport,
             'content' => $content
         ], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function listSoftwareOrders() {
+        header('Content-Type: application/json; charset=utf-8');
+        if (!$this->authenticate()) {
+            return;
+        }
+        $db = Database::getInstance()->getConnection();
+        $this->ensureSoftwareOrderTestFlag($db);
+        try {
+            $rows = $db->query("
+                SELECT id, order_code, product_code, amount, status, COALESCE(is_test, 0) as is_test, buyer_contact, buyer_email, created_at
+                FROM software_orders
+                ORDER BY id DESC
+                LIMIT 100
+            ")->fetchAll(PDO::FETCH_ASSOC);
+            echo json_encode([
+                'ok' => true,
+                'count' => count($rows),
+                'orders' => $rows,
+            ], JSON_UNESCAPED_UNICODE);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        }
+    }
+
+    public function markTestSoftwareOrders() {
+        header('Content-Type: application/json; charset=utf-8');
+        $input = $this->readInput();
+        if (!$this->authenticate($input)) {
+            return;
+        }
+        $db = Database::getInstance()->getConnection();
+        $this->ensureSoftwareOrderTestFlag($db);
+
+        $isTest = isset($input['is_test']) ? ((int)$input['is_test'] ? 1 : 0) : 1;
+        $affected = 0;
+
+        try {
+            if (!empty($input['ids']) && is_array($input['ids'])) {
+                $ids = array_values(array_filter(array_map('intval', $input['ids']), function ($v) {
+                    return $v > 0;
+                }));
+                if (empty($ids)) {
+                    http_response_code(400);
+                    echo json_encode(['ok' => false, 'error' => 'Danh sách ids trống hoặc không hợp lệ.'], JSON_UNESCAPED_UNICODE);
+                    return;
+                }
+                $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                $stmt = $db->prepare("UPDATE software_orders SET is_test = ? WHERE id IN ({$placeholders})");
+                $stmt->execute(array_merge([$isTest], $ids));
+                $affected = $stmt->rowCount();
+            } elseif (!empty($input['before_datetime'])) {
+                $beforeDt = trim((string)$input['before_datetime']);
+                $stmt = $db->prepare("UPDATE software_orders SET is_test = ? WHERE created_at <= ?");
+                $stmt->execute([$isTest, $beforeDt]);
+                $affected = $stmt->rowCount();
+            } else {
+                http_response_code(400);
+                echo json_encode(['ok' => false, 'error' => 'Cần truyền ids hoặc before_datetime.'], JSON_UNESCAPED_UNICODE);
+                return;
+            }
+
+            echo json_encode([
+                'ok' => true,
+                'affected_rows' => (int)$affected,
+                'is_test' => $isTest,
+            ], JSON_UNESCAPED_UNICODE);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        }
     }
 }
