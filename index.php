@@ -189,6 +189,13 @@ $router->get('/api/ops/summary', 'AiSupportApiController@opsSummary');
 $router->get('/api/ops/software-orders', 'AiSupportApiController@listSoftwareOrders');
 $router->post('/api/ops/mark-test-software-orders', 'AiSupportApiController@markTestSoftwareOrders');
 
+// Webmaster API Routes (Agent 8 - Gia Bảo)
+$router->get('/api/webmaster/posts', 'WebmasterApiController@listPosts');
+$router->post('/api/webmaster/courses/create', 'WebmasterApiController@createCourse');
+$router->post('/api/webmaster/courses/update', 'WebmasterApiController@updateCourse');
+$router->post('/api/webmaster/courses/structure/add', 'WebmasterApiController@addCourseStructure');
+$router->post('/api/webmaster/assignments/create', 'WebmasterApiController@createAssignment');
+
 // Payment & License Webhook Routes
 $router->post('/api/payment/create-order', 'PaymentApiController@createOrder');
 $router->get('/api/payment/check-order', 'PaymentApiController@checkOrder');
